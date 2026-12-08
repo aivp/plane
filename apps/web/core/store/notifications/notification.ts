@@ -44,6 +44,7 @@ export class Notification implements INotification {
   receiver: string | undefined = undefined;
   triggered_by: string | undefined = undefined;
   triggered_by_details: IUserLite | undefined = undefined;
+  pending_at: string | null = null;
   read_at: string | undefined = undefined;
   archived_at: string | undefined = undefined;
   snoozed_till: string | undefined = undefined;
@@ -75,6 +76,7 @@ export class Notification implements INotification {
       receiver: observable.ref,
       triggered_by: observable.ref,
       triggered_by_details: observable,
+      pending_at: observable.ref,
       read_at: observable.ref,
       archived_at: observable.ref,
       snoozed_till: observable.ref,
@@ -108,6 +110,7 @@ export class Notification implements INotification {
     this.receiver = this.notification.receiver;
     this.triggered_by = this.notification.triggered_by;
     this.triggered_by_details = this.notification.triggered_by_details;
+    this.pending_at = this.notification.pending_at ?? null;
     this.read_at = this.notification.read_at;
     this.archived_at = this.notification.archived_at;
     this.snoozed_till = this.notification.snoozed_till;
@@ -139,6 +142,7 @@ export class Notification implements INotification {
       receiver: this.receiver,
       triggered_by: this.triggered_by,
       triggered_by_details: this.triggered_by_details,
+      pending_at: this.pending_at,
       read_at: this.read_at,
       archived_at: this.archived_at,
       snoozed_till: this.snoozed_till,
@@ -197,16 +201,16 @@ export class Notification implements INotification {
       const payload: Partial<TNotification> = {
         read_at: new Date().toISOString(),
       };
-      this.store.workspaceNotification.setUnreadNotificationsCount("decrement");
+      this.store.workspaceNotification.setUnreadNotificationsCount("decrement", this.is_mentioned_notification);
       runInAction(() => this.mutateNotification(payload));
       const notification = await workspaceNotificationService.markNotificationAsRead(workspaceSlug, this.id);
       if (notification) {
-        runInAction(() => this.mutateNotification(notification));
+        runInAction(() => this.mutateNotification({ read_at: notification.read_at }));
       }
       return notification;
     } catch (error) {
       runInAction(() => this.mutateNotification({ read_at: currentNotificationReadAt }));
-      this.store.workspaceNotification.setUnreadNotificationsCount("increment");
+      this.store.workspaceNotification.setUnreadNotificationsCount("increment", this.is_mentioned_notification);
       throw error;
     }
   };
@@ -222,15 +226,15 @@ export class Notification implements INotification {
       const payload: Partial<TNotification> = {
         read_at: undefined,
       };
-      this.store.workspaceNotification.setUnreadNotificationsCount("increment");
+      this.store.workspaceNotification.setUnreadNotificationsCount("increment", this.is_mentioned_notification);
       runInAction(() => this.mutateNotification(payload));
       const notification = await workspaceNotificationService.markNotificationAsUnread(workspaceSlug, this.id);
       if (notification) {
-        runInAction(() => this.mutateNotification(notification));
+        runInAction(() => this.mutateNotification({ read_at: notification.read_at }));
       }
       return notification;
     } catch (error) {
-      this.store.workspaceNotification.setUnreadNotificationsCount("decrement");
+      this.store.workspaceNotification.setUnreadNotificationsCount("decrement", this.is_mentioned_notification);
       runInAction(() => this.mutateNotification({ read_at: currentNotificationReadAt }));
       throw error;
     }
@@ -250,7 +254,7 @@ export class Notification implements INotification {
       runInAction(() => this.mutateNotification(payload));
       const notification = await workspaceNotificationService.markNotificationAsArchived(workspaceSlug, this.id);
       if (notification) {
-        runInAction(() => this.mutateNotification(notification));
+        runInAction(() => this.mutateNotification({ archived_at: notification.archived_at }));
       }
       return notification;
     } catch (error) {
@@ -273,7 +277,7 @@ export class Notification implements INotification {
       runInAction(() => this.mutateNotification(payload));
       const notification = await workspaceNotificationService.markNotificationAsUnArchived(workspaceSlug, this.id);
       if (notification) {
-        runInAction(() => this.mutateNotification(notification));
+        runInAction(() => this.mutateNotification({ archived_at: notification.archived_at }));
       }
       return notification;
     } catch (error) {

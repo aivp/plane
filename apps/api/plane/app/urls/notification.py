@@ -30,6 +30,11 @@ urlpatterns = [
         name="notifications",
     ),
     path(
+        "workspaces/<str:slug>/users/notifications/<uuid:pk>/pending/",
+        NotificationViewSet.as_view({"post": "set_pending", "delete": "set_pending"}),
+        name="pending-notification",
+    ),
+    path(
         "workspaces/<str:slug>/users/notifications/<uuid:pk>/archive/",
         NotificationViewSet.as_view({"post": "archive", "delete": "unarchive"}),
         name="notifications",

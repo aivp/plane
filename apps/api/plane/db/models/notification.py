@@ -31,6 +31,8 @@ class Notification(BaseModel):
     read_at = models.DateTimeField(null=True)
     snoozed_till = models.DateTimeField(null=True)
     archived_at = models.DateTimeField(null=True)
+    # 时间为空表示该接收人没有把消息留在待处理列表。
+    pending_at = models.DateTimeField(null=True)
 
     class Meta:
         verbose_name = "Notification"
@@ -38,6 +40,11 @@ class Notification(BaseModel):
         db_table = "notifications"
         ordering = ("-created_at",)
         indexes = [
+            models.Index(
+                fields=["receiver", "workspace", "-created_at"],
+                condition=models.Q(pending_at__isnull=False),
+                name="notif_pending_idx",
+            ),
             models.Index(fields=["entity_identifier"], name="notif_entity_identifier_idx"),
             models.Index(fields=["entity_name"], name="notif_entity_name_idx"),
             models.Index(fields=["read_at"], name="notif_read_at_idx"),

@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { orderBy, isEmpty, update, set } from "lodash-es";
+import { orderBy, isEmpty, set } from "lodash-es";
 import { action, makeObservable, observable, runInAction } from "mobx";
 import { computedFn } from "mobx-utils";
 // plane imports
@@ -50,17 +50,21 @@ export interface IWorkspaceNotificationStore {
   // actions
   setCurrentNotificationTab: (tab: TNotificationTab) => void;
   setCurrentSelectedNotificationId: (notificationId: string | undefined) => void;
-  setUnreadNotificationsCount: (type: "increment" | "decrement", newCount?: number) => void;
+  setUnreadNotificationsCount: (type: "increment" | "decrement", mentioned?: boolean) => void;
   getUnreadNotificationsCount: (workspaceSlug: string) => Promise<TUnreadNotificationsCount | undefined>;
   getNotifications: (
     workspaceSlug: string,
     loader?: TNotificationLoader,
     queryCursorType?: TNotificationQueryParamType
   ) => Promise<TNotificationPaginatedInfo | undefined>;
+  setNotificationPending: (workspaceSlug: string, id: string, pending: boolean) => Promise<void>;
   markAllNotificationsAsRead: (workspaceId: string) => Promise<void>;
 }
 
 export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
+  // 避免旧标签或其他工作区的慢请求覆盖当前列表和角标。
+  private listRequest = 0;
+  private countRequest = 0;
   // constants
   paginatedCount = 300;
   // observables
@@ -68,6 +72,7 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
   unreadNotificationsCount: TUnreadNotificationsCount = {
     total_unread_notifications_count: 0,
     mention_unread_notifications_count: 0,
+    pending_notifications_count: 0,
   };
   notifications: Record<string, INotification> = {};
   currentNotificationTab: TNotificationTab = ENotificationTab.ALL;
@@ -125,12 +130,10 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
     );
     const workspaceNotificationIds = workspaceNotifications
       .filter((n) => n.workspace === workspaceId)
-      .filter((n) =>
-        this.currentNotificationTab === ENotificationTab.MENTIONS
-          ? n.is_mentioned_notification
-          : !n.is_mentioned_notification
-      )
       .filter((n) => {
+        // 待处理只看个人标记，全部和提及继续使用收件箱筛选。
+        if (this.currentNotificationTab === ENotificationTab.PENDING) return Boolean(n.pending_at);
+        if (this.currentNotificationTab === ENotificationTab.MENTIONS && !n.is_mentioned_notification) return false;
         if (!this.filters.archived && !this.filters.snoozed) {
           if (n.archived_at) {
             return false;
@@ -193,6 +196,9 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
             ? this.paginationInfo?.next_cursor
             : `${this.paginatedCount}:${0}:0`;
 
+    if (this.currentNotificationTab === ENotificationTab.PENDING)
+      return { pending: true, per_page: this.paginatedCount, cursor: queryCursorNext };
+
     const queryParams: TNotificationPaginatedInfoQueryParams = {
       type: queryParamsType,
       snoozed: this.filters.snoozed || false,
@@ -206,6 +212,7 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
     queryParams.read = this.filters.read === true ? false : undefined;
 
     if (this.currentNotificationTab === ENotificationTab.MENTIONS) queryParams.mentioned = true;
+    else queryParams.include_mentions = true;
 
     return queryParams;
   };
@@ -263,6 +270,7 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
    */
   setCurrentNotificationTab = (tab: TNotificationTab): void => {
     set(this, "currentNotificationTab", tab);
+    this.setCurrentSelectedNotificationId(undefined);
 
     const { workspaceSlug } = this.store.router;
     if (!workspaceSlug) return;
@@ -280,32 +288,13 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
     set(this, "currentSelectedNotificationId", notificationId);
   };
 
-  /**
-   * @description set unread notifications count
-   * @param { "increment" | "decrement" } type
-   * @returns { void }
-   */
-  setUnreadNotificationsCount = (type: "increment" | "decrement", newCount: number = 1): void => {
-    const validCount = Math.max(0, Math.abs(newCount));
-
-    switch (this.currentNotificationTab) {
-      case ENotificationTab.ALL:
-        update(
-          this.unreadNotificationsCount,
-          "total_unread_notifications_count",
-          (count: number) => +Math.max(0, type === "increment" ? count + validCount : count - validCount)
-        );
-        break;
-      case ENotificationTab.MENTIONS:
-        update(
-          this.unreadNotificationsCount,
-          "mention_unread_notifications_count",
-          (count: number) => +Math.max(0, type === "increment" ? count + validCount : count - validCount)
-        );
-        break;
-      default:
-        break;
-    }
+  // 混合列表里按消息来源更新未读数，阅读操作不改变待处理数。
+  setUnreadNotificationsCount = (type: "increment" | "decrement", mentioned = false): void => {
+    const key = mentioned ? "mention_unread_notifications_count" : "total_unread_notifications_count";
+    this.unreadNotificationsCount[key] = Math.max(
+      0,
+      this.unreadNotificationsCount[key] + (type === "increment" ? 1 : -1)
+    );
   };
 
   /**
@@ -315,9 +304,14 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
    * @returns { number | undefined }
    */
   getUnreadNotificationsCount = async (workspaceSlug: string): Promise<TUnreadNotificationsCount | undefined> => {
+    const requestId = ++this.countRequest;
     try {
       const unreadNotificationCount = await workspaceNotificationService.fetchUnreadNotificationsCount(workspaceSlug);
-      if (unreadNotificationCount)
+      if (
+        unreadNotificationCount &&
+        requestId === this.countRequest &&
+        workspaceSlug === this.store.router.workspaceSlug
+      )
         runInAction(() => {
           set(this, "unreadNotificationsCount", unreadNotificationCount);
         });
@@ -339,14 +333,21 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
     loader: TNotificationLoader = ENotificationLoader.INIT_LOADER,
     queryParamType: TNotificationQueryParamType = ENotificationQueryParamType.INIT
   ): Promise<TNotificationPaginatedInfo | undefined> => {
+    const requestId = ++this.listRequest;
     this.loader = loader;
     try {
       const queryParams = this.generateNotificationQueryParams(queryParamType);
       await this.getUnreadNotificationsCount(workspaceSlug);
       const notificationResponse = await workspaceNotificationService.fetchNotifications(workspaceSlug, queryParams);
-      if (notificationResponse) {
+      if (notificationResponse && requestId === this.listRequest && workspaceSlug === this.store.router.workspaceSlug) {
         const { results, ...paginationInfo } = notificationResponse;
         runInAction(() => {
+          // 重新加载待处理首页时移除已在其他设备上完成的旧条目。
+          if (queryParams.pending && queryParamType !== ENotificationQueryParamType.NEXT) {
+            this.notifications = {};
+            if (!results?.some((item) => item.id === this.currentSelectedNotificationId))
+              this.setCurrentSelectedNotificationId(undefined);
+          }
           if (results) {
             this.mutateNotifications(results);
           }
@@ -358,8 +359,40 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
       console.error("WorkspaceNotificationStore -> getNotifications -> error", error);
       throw error;
     } finally {
-      runInAction(() => (this.loader = undefined));
+      if (requestId === this.listRequest) runInAction(() => (this.loader = undefined));
     }
+  };
+
+  // 先确认写入，再更新当前条目（包括第二页及以后的消息）。
+  setNotificationPending = async (workspaceSlug: string, id: string, pending: boolean): Promise<void> => {
+    await workspaceNotificationService.setPending(workspaceSlug, id, pending);
+    if (workspaceSlug !== this.store.router.workspaceSlug) return;
+    const notification = this.notifications[id];
+    runInAction(() => {
+      if (notification && Boolean(notification.pending_at) !== pending) {
+        notification.mutateNotification({ pending_at: pending ? new Date().toISOString() : null });
+        this.unreadNotificationsCount.pending_notifications_count = Math.max(
+          0,
+          this.unreadNotificationsCount.pending_notifications_count + (pending ? 1 : -1)
+        );
+      }
+      if (
+        !pending &&
+        this.currentNotificationTab === ENotificationTab.PENDING &&
+        this.currentSelectedNotificationId === id
+      )
+        this.setCurrentSelectedNotificationId(undefined);
+    });
+    // 多端可能重复操作同一条通知；按主库计数校准，翻页时也重新取得游标。
+    const refreshList =
+      this.loader ||
+      !notification ||
+      (this.currentNotificationTab === ENotificationTab.PENDING && this.paginationInfo?.next_page_results);
+    const refresh = refreshList
+      ? this.getNotifications(workspaceSlug, ENotificationLoader.MUTATION_LOADER, ENotificationQueryParamType.CURRENT)
+      : this.getUnreadNotificationsCount(workspaceSlug);
+    // 写入已经成功，刷新失败时沿用已确认的本地标记，下次刷新会再次对齐。
+    await refresh.catch(() => undefined);
   };
 
   /**
@@ -379,19 +412,13 @@ export class WorkspaceNotificationStore implements IWorkspaceNotificationStore {
       };
       await workspaceNotificationService.markAllNotificationsAsRead(workspaceSlug, params);
       runInAction(() => {
-        update(
-          this.unreadNotificationsCount,
-          this.currentNotificationTab === ENotificationTab.ALL
-            ? "total_unread_notifications_count"
-            : "mention_unread_notifications_count",
-          () => 0
-        );
         Object.values(this.notifications).forEach((notification) =>
           notification.mutateNotification({
             read_at: new Date().toUTCString(),
           })
         );
       });
+      await this.getUnreadNotificationsCount(workspaceSlug);
     } catch (error) {
       console.error("WorkspaceNotificationStore -> markAllNotificationsAsRead -> error", error);
       throw error;

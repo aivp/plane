@@ -7,7 +7,7 @@
 import { observer } from "mobx-react";
 import { CheckCheck, RefreshCw } from "lucide-react";
 // plane imports
-import { ENotificationLoader, ENotificationQueryParamType } from "@plane/constants";
+import { ENotificationTab, ENotificationLoader, ENotificationQueryParamType } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import { Tooltip } from "@plane/propel/tooltip";
 import { Spinner } from "@plane/ui";
@@ -29,8 +29,10 @@ export const NotificationSidebarHeaderOptions = observer(function NotificationSi
   const { workspaceSlug } = props;
   // hooks
   const { isMobile } = usePlatformOS();
-  const { loader, getNotifications, markAllNotificationsAsRead } = useWorkspaceNotifications();
+  const { currentNotificationTab, loader, getNotifications, markAllNotificationsAsRead } = useWorkspaceNotifications();
   const { t } = useTranslation();
+
+  const isPending = currentNotificationTab === ENotificationTab.PENDING;
 
   const refreshNotifications = async () => {
     if (loader) return;
@@ -54,16 +56,18 @@ export const NotificationSidebarHeaderOptions = observer(function NotificationSi
   return (
     <div className="relative flex items-center justify-center gap-2 text-body-xs-medium">
       {/* mark all notifications as read*/}
-      <Tooltip tooltipContent={t("notification.options.mark_all_as_read")} isMobile={isMobile} position="bottom">
-        <IconButton
-          size="base"
-          variant="ghost"
-          icon={loader === ENotificationLoader.MARK_ALL_AS_READY ? Spinner : CheckCheck}
-          onClick={() => {
-            handleMarkAllNotificationsAsRead();
-          }}
-        />
-      </Tooltip>
+      {!isPending && (
+        <Tooltip tooltipContent={t("notification.options.mark_all_as_read")} isMobile={isMobile} position="bottom">
+          <IconButton
+            size="base"
+            variant="ghost"
+            icon={loader === ENotificationLoader.MARK_ALL_AS_READY ? Spinner : CheckCheck}
+            onClick={() => {
+              handleMarkAllNotificationsAsRead();
+            }}
+          />
+        </Tooltip>
+      )}
 
       {/* refetch current notifications */}
       <Tooltip tooltipContent={t("notification.options.refresh")} isMobile={isMobile} position="bottom">
@@ -76,11 +80,13 @@ export const NotificationSidebarHeaderOptions = observer(function NotificationSi
         />
       </Tooltip>
 
-      {/* notification filters */}
-      <NotificationFilter />
-
-      {/* notification menu options */}
-      <NotificationHeaderMenuOption />
+      {/* 待处理只按标记筛选，保留其他标签原有的筛选设置。 */}
+      {!isPending && (
+        <>
+          <NotificationFilter />
+          <NotificationHeaderMenuOption />
+        </>
+      )}
     </div>
   );
 });

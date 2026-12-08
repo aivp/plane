@@ -9,6 +9,7 @@ import type { TUnreadNotificationsCount } from "@plane/types";
 export enum ENotificationTab {
   ALL = "all",
   MENTIONS = "mentions",
+  PENDING = "pending",
 }
 
 export enum ENotificationFilterType {
@@ -31,19 +32,26 @@ export enum ENotificationQueryParamType {
   NEXT = "next",
 }
 
-export type TNotificationTab = ENotificationTab.ALL | ENotificationTab.MENTIONS;
+export type TNotificationTab = ENotificationTab;
 
 export const NOTIFICATION_TABS = [
   {
     i18n_label: "notification.tabs.all",
     value: ENotificationTab.ALL,
-    count: (unReadNotification: TUnreadNotificationsCount) => unReadNotification?.total_unread_notifications_count || 0,
+    count: (unReadNotification: TUnreadNotificationsCount) =>
+      (unReadNotification?.total_unread_notifications_count || 0) +
+      (unReadNotification?.mention_unread_notifications_count || 0),
   },
   {
     i18n_label: "notification.tabs.mentions",
     value: ENotificationTab.MENTIONS,
     count: (unReadNotification: TUnreadNotificationsCount) =>
       unReadNotification?.mention_unread_notifications_count || 0,
+  },
+  {
+    i18n_label: "notification.tabs.pending",
+    value: ENotificationTab.PENDING,
+    count: (counts: TUnreadNotificationsCount) => counts?.pending_notifications_count || 0,
   },
 ];
 

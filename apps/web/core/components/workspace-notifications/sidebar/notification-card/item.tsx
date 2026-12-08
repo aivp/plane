@@ -6,8 +6,10 @@
 
 import { useState } from "react";
 import { observer } from "mobx-react";
-import { Clock } from "lucide-react";
+import { CircleCheck, Clock, ClockArrowUp } from "lucide-react";
 // plane imports
+import { useTranslation } from "@plane/i18n";
+import { TOAST_TYPE, setToast } from "@plane/propel/toast";
 import { Avatar, Row } from "@plane/ui";
 import { cn, calculateTimeAgo, renderFormattedDate, renderFormattedTime, getFileURL } from "@plane/utils";
 // hooks
@@ -17,6 +19,7 @@ import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 // local imports
 import { NotificationContent } from "./content";
+import { NotificationItemOptionButton } from "./options/button";
 import { NotificationOption } from "./options";
 
 type TNotificationItem = {
@@ -27,11 +30,14 @@ type TNotificationItem = {
 export const NotificationItem = observer(function NotificationItem(props: TNotificationItem) {
   const { workspaceSlug, notificationId } = props;
   // hooks
-  const { currentSelectedNotificationId, setCurrentSelectedNotificationId } = useWorkspaceNotifications();
+  const { currentSelectedNotificationId, setCurrentSelectedNotificationId, setNotificationPending } =
+    useWorkspaceNotifications();
   const { asJson: notification, markNotificationAsRead } = useNotification(notificationId);
   const { getIsIssuePeeked, setPeekIssue } = useIssueDetail();
   const { getWorkspaceBySlug } = useWorkspace();
+  const { t } = useTranslation();
   // states
+  const [savingPending, setSavingPending] = useState(false);
   const [isSnoozeStateModalOpen, setIsSnoozeStateModalOpen] = useState(false);
   const [customSnoozeModal, setCustomSnoozeModal] = useState(false);
 
@@ -42,6 +48,19 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
 
   const notificationField = notification?.data?.issue_activity.field || undefined;
   const notificationTriggeredBy = notification.triggered_by_details || undefined;
+
+  // 确认服务端保存后更新角标，失败时保留原按钮供重试。
+  const handlePendingClick = async () => {
+    if (savingPending) return;
+    setSavingPending(true);
+    try {
+      await setNotificationPending(workspaceSlug, notificationId, !notification.pending_at);
+    } catch {
+      setToast({ type: TOAST_TYPE.ERROR, title: t("notification.toasts.pending_failed") });
+    } finally {
+      setSavingPending(false);
+    }
+  };
 
   const handleNotificationIssuePeekOverview = async () => {
     if (workspaceSlug && projectId && issueId && !isSnoozeStateModalOpen && !customSnoozeModal) {
@@ -96,7 +115,7 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
           )}
         </div>
 
-        <div className="-mt-2 w-full space-y-1">
+        <div className="-mt-2 min-w-0 flex-1 space-y-1">
           <div className="relative flex h-8 items-center gap-3">
             <div className="line-clamp-1 w-full truncate overflow-hidden text-body-xs-medium break-all whitespace-normal text-primary">
               <NotificationContent
@@ -114,6 +133,21 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
               customSnoozeModal={customSnoozeModal}
               setCustomSnoozeModal={setCustomSnoozeModal}
             />
+            {/* 始终展示个人标记，触屏和键盘均可直接操作。 */}
+            <NotificationItemOptionButton
+              tooltipContent={t(
+                notification.pending_at ? "notification.options.mark_handled" : "notification.options.mark_pending"
+              )}
+              buttonClassName="size-7 focus-visible:ring-2 focus-visible:ring-accent-strong"
+              disabled={savingPending}
+              callBack={handlePendingClick}
+            >
+              {notification.pending_at ? (
+                <CircleCheck className="size-4 text-accent-primary" />
+              ) : (
+                <ClockArrowUp className="size-4 text-secondary" />
+              )}
+            </NotificationItemOptionButton>
           </div>
 
           <div className="relative flex items-center gap-3 text-caption-sm-regular text-secondary">

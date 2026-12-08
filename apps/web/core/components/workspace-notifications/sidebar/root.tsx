@@ -9,7 +9,7 @@ import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
 // plane imports
 import type { TNotificationTab } from "@plane/constants";
-import { NOTIFICATION_TABS } from "@plane/constants";
+import { ENotificationTab, NOTIFICATION_TABS } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import { Header, Row, ERowVariant, EHeaderVariant, ContentWrapper } from "@plane/ui";
 import { cn, getNumberCount } from "@plane/utils";
@@ -68,8 +68,9 @@ export const NotificationsSidebarRoot = observer(function NotificationsSidebarRo
 
         <Header variant={EHeaderVariant.SECONDARY} className="justify-start">
           {NOTIFICATION_TABS.map((tab) => (
-            // oxlint-disable-next-line jsx_a11y/click-events-have-key-events oxlint-disable-next-line jsx_a11y/no-static-element-interactions
-            <div
+            <button
+              type="button"
+              aria-pressed={currentNotificationTab === tab.value}
               key={tab.value}
               className="relative h-full cursor-pointer px-3"
               onClick={() => handleTabClick(tab.value)}
@@ -91,12 +92,14 @@ export const NotificationsSidebarRoot = observer(function NotificationsSidebarRo
               {currentNotificationTab === tab.value && (
                 <div className="absolute right-0 bottom-0 left-0 rounded-t-md border border-accent-strong" />
               )}
-            </div>
+            </button>
           ))}
         </Header>
 
         {/* applied filters */}
-        <AppliedFilters workspaceSlug={workspaceSlug.toString()} />
+        {currentNotificationTab !== ENotificationTab.PENDING && (
+          <AppliedFilters workspaceSlug={workspaceSlug.toString()} />
+        )}
 
         {/* rendering notifications */}
         {loader === "init-loader" ? (
