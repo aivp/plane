@@ -6,10 +6,8 @@
 
 import { useState } from "react";
 import { observer } from "mobx-react";
-import { CircleCheck, Clock, ClockArrowUp } from "lucide-react";
+import { Clock } from "lucide-react";
 // plane imports
-import { useTranslation } from "@plane/i18n";
-import { TOAST_TYPE, setToast } from "@plane/propel/toast";
 import { Avatar, Row } from "@plane/ui";
 import { cn, calculateTimeAgo, renderFormattedDate, renderFormattedTime, getFileURL } from "@plane/utils";
 // hooks
@@ -19,7 +17,7 @@ import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 // local imports
 import { NotificationContent } from "./content";
-import { NotificationItemOptionButton } from "./options/button";
+import { NotificationItemPendingOption } from "./options/pending";
 import { NotificationOption } from "./options";
 
 type TNotificationItem = {
@@ -30,37 +28,21 @@ type TNotificationItem = {
 export const NotificationItem = observer(function NotificationItem(props: TNotificationItem) {
   const { workspaceSlug, notificationId } = props;
   // hooks
-  const { currentSelectedNotificationId, setCurrentSelectedNotificationId, setNotificationPending } =
-    useWorkspaceNotifications();
+  const { currentSelectedNotificationId, setCurrentSelectedNotificationId } = useWorkspaceNotifications();
   const { asJson: notification, markNotificationAsRead } = useNotification(notificationId);
   const { getIsIssuePeeked, setPeekIssue } = useIssueDetail();
   const { getWorkspaceBySlug } = useWorkspace();
-  const { t } = useTranslation();
   // states
-  const [savingPending, setSavingPending] = useState(false);
   const [isSnoozeStateModalOpen, setIsSnoozeStateModalOpen] = useState(false);
   const [customSnoozeModal, setCustomSnoozeModal] = useState(false);
 
   // derived values
-  const projectId = notification?.project || undefined;
-  const issueId = notification?.data?.issue?.id || undefined;
+  const projectId = notification?.project;
+  const issueId = notification?.data?.issue?.id;
   const workspace = getWorkspaceBySlug(workspaceSlug);
 
-  const notificationField = notification?.data?.issue_activity.field || undefined;
-  const notificationTriggeredBy = notification.triggered_by_details || undefined;
-
-  // 确认服务端保存后更新角标，失败时保留原按钮供重试。
-  const handlePendingClick = async () => {
-    if (savingPending) return;
-    setSavingPending(true);
-    try {
-      await setNotificationPending(workspaceSlug, notificationId, !notification.pending_at);
-    } catch {
-      setToast({ type: TOAST_TYPE.ERROR, title: t("notification.toasts.pending_failed") });
-    } finally {
-      setSavingPending(false);
-    }
-  };
+  const notificationField = notification?.data?.issue_activity.field;
+  const notificationTriggeredBy = notification.triggered_by_details;
 
   const handleNotificationIssuePeekOverview = async () => {
     if (workspaceSlug && projectId && issueId && !isSnoozeStateModalOpen && !customSnoozeModal) {
@@ -134,20 +116,11 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
               setCustomSnoozeModal={setCustomSnoozeModal}
             />
             {/* 始终展示个人标记，触屏和键盘均可直接操作。 */}
-            <NotificationItemOptionButton
-              tooltipContent={t(
-                notification.pending_at ? "notification.options.mark_handled" : "notification.options.mark_pending"
-              )}
-              buttonClassName="size-7 focus-visible:ring-2 focus-visible:ring-accent-strong"
-              disabled={savingPending}
-              callBack={handlePendingClick}
-            >
-              {notification.pending_at ? (
-                <CircleCheck className="size-4 text-accent-primary" />
-              ) : (
-                <ClockArrowUp className="size-4 text-secondary" />
-              )}
-            </NotificationItemOptionButton>
+            <NotificationItemPendingOption
+              workspaceSlug={workspaceSlug}
+              notificationId={notificationId}
+              isPending={Boolean(notification.pending_at)}
+            />
           </div>
 
           <div className="relative flex items-center gap-3 text-caption-sm-regular text-secondary">
