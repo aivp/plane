@@ -17,6 +17,7 @@ import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 // local imports
 import { NotificationContent } from "./content";
+import { NotificationItemPendingOption } from "./options/pending";
 import { NotificationOption } from "./options";
 
 type TNotificationItem = {
@@ -36,12 +37,12 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
   const [customSnoozeModal, setCustomSnoozeModal] = useState(false);
 
   // derived values
-  const projectId = notification?.project || undefined;
-  const issueId = notification?.data?.issue?.id || undefined;
+  const projectId = notification?.project;
+  const issueId = notification?.data?.issue?.id;
   const workspace = getWorkspaceBySlug(workspaceSlug);
 
-  const notificationField = notification?.data?.issue_activity.field || undefined;
-  const notificationTriggeredBy = notification.triggered_by_details || undefined;
+  const notificationField = notification?.data?.issue_activity.field;
+  const notificationTriggeredBy = notification.triggered_by_details;
 
   const handleNotificationIssuePeekOverview = async () => {
     if (workspaceSlug && projectId && issueId && !isSnoozeStateModalOpen && !customSnoozeModal) {
@@ -96,7 +97,7 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
           )}
         </div>
 
-        <div className="-mt-2 w-full space-y-1">
+        <div className="-mt-2 min-w-0 flex-1 space-y-1">
           <div className="relative flex h-8 items-center gap-3">
             <div className="line-clamp-1 w-full truncate overflow-hidden text-body-xs-medium break-all whitespace-normal text-primary">
               <NotificationContent
@@ -113,6 +114,12 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
               setIsSnoozeStateModalOpen={setIsSnoozeStateModalOpen}
               customSnoozeModal={customSnoozeModal}
               setCustomSnoozeModal={setCustomSnoozeModal}
+            />
+            {/* 始终展示个人标记，触屏和键盘均可直接操作。 */}
+            <NotificationItemPendingOption
+              workspaceSlug={workspaceSlug}
+              notificationId={notificationId}
+              isPending={Boolean(notification.pending_at)}
             />
           </div>
 

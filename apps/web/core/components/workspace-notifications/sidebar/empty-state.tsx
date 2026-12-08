@@ -28,7 +28,9 @@ export const NotificationEmptyState = observer(function NotificationEmptyState({
         title={
           currentNotificationTab === ENotificationTab.ALL
             ? t("workspace_empty_state.inbox_sidebar_all.title")
-            : t("workspace_empty_state.inbox_sidebar_mentions.title")
+            : currentNotificationTab === ENotificationTab.PENDING
+              ? t("notification.empty_state.pending")
+              : t("workspace_empty_state.inbox_sidebar_mentions.title")
         }
         className="max-w-56"
       />

@@ -14,7 +14,9 @@
       "mark_archive": "封存",
       "mark_unarchive": "取消封存",
       "mark_snooze": "延後",
-      "mark_unsnooze": "取消延後"
+      "mark_unsnooze": "取消延後",
+      "mark_pending": "稍後處理",
+      "mark_handled": "已處理"
     },
     "toasts": {
       "read": "通知已標記為已讀",
@@ -22,7 +24,8 @@
       "archived": "通知已標記為已封存",
       "unarchived": "通知已標記為未封存",
       "snoozed": "通知已延後",
-      "unsnoozed": "通知已取消延後"
+      "unsnoozed": "通知已取消延後",
+      "pending_failed": "更新待處理狀態失敗，請重試"
     },
     "empty_state": {
       "detail": {
@@ -35,11 +38,13 @@
       "mentions": {
         "title": "沒有指派的工作事項",
         "description": "您可以在這裡看到指派給您的工作事項的更新"
-      }
+      },
+      "pending": "沒有待處理訊息"
     },
     "tabs": {
       "all": "全部",
-      "mentions": "提及"
+      "mentions": "提及",
+      "pending": "待處理"
     },
     "filter": {
       "assigned": "指派給我",

@@ -4,6 +4,7 @@
 
 # Django imports
 from django.db.models import Exists, OuterRef, Q, Case, When, BooleanField
+from django.db.models.functions import Coalesce, Now
 from django.utils import timezone
 
 # Third party imports
@@ -47,14 +48,6 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
 
     @allow_permission(allowed_roles=[ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST], level="WORKSPACE")
     def list(self, request, slug):
-        # Get query parameters
-        snoozed = request.GET.get("snoozed", "false")
-        archived = request.GET.get("archived", "false")
-        read = request.GET.get("read", None)
-        type = request.GET.get("type", "all")
-        mentioned = request.GET.get("mentioned", False)
-        q_filters = Q()
-
         intake_issue = Issue.objects.filter(
             pk=OuterRef("entity_identifier"),
             issue_intake__status__in=[0, 2, -2],
@@ -76,6 +69,37 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
             .select_related("workspace", "project", "triggered_by", "receiver")
             .order_by("snoozed_till", "-created_at")
         )
+
+        # 待处理跨通知来源，保留已读、暂停或归档后仍需跟进的消息。
+        if request.GET.get("pending") == "true":
+            notifications = notifications.filter(pending_at__isnull=False)
+        else:
+            notifications = self._filter_inbox(notifications, request, slug)
+
+        # Pagination
+        if request.GET.get("per_page", False) and request.GET.get("cursor", False):
+            return self.paginate(
+                order_by=sanitize_order_by(
+                    request.GET.get("order_by", "-created_at"),
+                    NOTIFICATION_ORDER_BY_ALLOWLIST,
+                    "-created_at",
+                ),
+                request=request,
+                queryset=(notifications),
+                on_results=lambda notifications: NotificationSerializer(notifications, many=True).data,
+            )
+
+        serializer = NotificationSerializer(notifications, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def _filter_inbox(self, notifications, request, slug):
+        # Get query parameters
+        snoozed = request.GET.get("snoozed", "false")
+        archived = request.GET.get("archived", "false")
+        read = request.GET.get("read", None)
+        type = request.GET.get("type", "all")
+        mentioned = request.GET.get("mentioned", False)
+        q_filters = Q()
 
         # Filters based on query parameters
         snoozed_filters = {
@@ -100,7 +124,7 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
 
         if mentioned:
             notifications = notifications.filter(sender__icontains="mentioned")
-        else:
+        elif request.GET.get("include_mentions") != "true":
             notifications = notifications.exclude(sender__icontains="mentioned")
 
         type = type.split(",")
@@ -135,23 +159,14 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
                 q_filters |= Q(entity_identifier__in=issue_ids)
 
         # Apply the combined Q object filters
-        notifications = notifications.filter(q_filters)
+        return notifications.filter(q_filters)
 
-        # Pagination
-        if request.GET.get("per_page", False) and request.GET.get("cursor", False):
-            return self.paginate(
-                order_by=sanitize_order_by(
-                    request.GET.get("order_by", "-created_at"),
-                    NOTIFICATION_ORDER_BY_ALLOWLIST,
-                    "-created_at",
-                ),
-                request=request,
-                queryset=(notifications),
-                on_results=lambda notifications: NotificationSerializer(notifications, many=True).data,
-            )
-
-        serializer = NotificationSerializer(notifications, many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+    @allow_permission(allowed_roles=[ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST], level="WORKSPACE")
+    def set_pending(self, request, slug, pk):
+        # 在单次更新中限定工作区与接收人，重复加入时保留首次标记时间。
+        pending_at = Coalesce("pending_at", Now()) if request.method == "POST" else None
+        updated = self.get_queryset().filter(pk=pk, entity_name="issue").update(pending_at=pending_at)
+        return Response(status=status.HTTP_204_NO_CONTENT if updated else status.HTTP_404_NOT_FOUND)
 
     @allow_permission(allowed_roles=[ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST], level="WORKSPACE")
     def partial_update(self, request, slug, pk):
@@ -161,7 +176,9 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
         serializer = NotificationSerializer(notification, data=notification_data, partial=True)
 
         if serializer.is_valid():
-            serializer.save()
+            # 只写暂停字段，避免覆盖同时提交的待处理或已读状态。
+            notification.snoozed_till = serializer.validated_data["snoozed_till"]
+            notification.save(update_fields=["snoozed_till", "updated_at", "updated_by"])
             return Response(serializer.data, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -169,7 +186,7 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
     def mark_read(self, request, slug, pk):
         notification = Notification.objects.get(receiver=request.user, workspace__slug=slug, pk=pk)
         notification.read_at = timezone.now()
-        notification.save()
+        notification.save(update_fields=["read_at", "updated_at", "updated_by"])
         serializer = NotificationSerializer(notification)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -177,7 +194,7 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
     def mark_unread(self, request, slug, pk):
         notification = Notification.objects.get(receiver=request.user, workspace__slug=slug, pk=pk)
         notification.read_at = None
-        notification.save()
+        notification.save(update_fields=["read_at", "updated_at", "updated_by"])
         serializer = NotificationSerializer(notification)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -185,7 +202,7 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
     def archive(self, request, slug, pk):
         notification = Notification.objects.get(receiver=request.user, workspace__slug=slug, pk=pk)
         notification.archived_at = timezone.now()
-        notification.save()
+        notification.save(update_fields=["archived_at", "updated_at", "updated_by"])
         serializer = NotificationSerializer(notification)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -193,7 +210,7 @@ class NotificationViewSet(BaseViewSet, BasePaginator):
     def unarchive(self, request, slug, pk):
         notification = Notification.objects.get(receiver=request.user, workspace__slug=slug, pk=pk)
         notification.archived_at = None
-        notification.save()
+        notification.save(update_fields=["archived_at", "updated_at", "updated_by"])
         serializer = NotificationSerializer(notification)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -227,6 +244,13 @@ class UnreadNotificationEndpoint(BaseAPIView):
 
         return Response(
             {
+                # 从主库统计个人标记，避免刚处理完又看到复制延迟前的角标。
+                "pending_notifications_count": Notification.objects.using("default").filter(
+                    workspace__slug=slug,
+                    receiver=request.user,
+                    entity_name="issue",
+                    pending_at__isnull=False,
+                ).count(),
                 "total_unread_notifications_count": int(unread_notifications_count),
                 "mention_unread_notifications_count": int(mention_notifications_count),
             },

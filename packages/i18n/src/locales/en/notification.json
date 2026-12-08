@@ -14,7 +14,9 @@
       "mark_archive": "Archive",
       "mark_unarchive": "Un archive",
       "mark_snooze": "Snooze",
-      "mark_unsnooze": "Un snooze"
+      "mark_unsnooze": "Un snooze",
+      "mark_pending": "Handle later",
+      "mark_handled": "Mark as handled"
     },
     "toasts": {
       "read": "Notification marked as read",
@@ -22,7 +24,8 @@
       "archived": "Notification marked as archived",
       "unarchived": "Notification marked as un archived",
       "snoozed": "Notification snoozed",
-      "unsnoozed": "Notification un snoozed"
+      "unsnoozed": "Notification un snoozed",
+      "pending_failed": "Could not update pending status. Please try again."
     },
     "empty_state": {
       "detail": {
@@ -35,11 +38,13 @@
       "mentions": {
         "title": "No work items assigned",
         "description": "Updates for work items assigned to you can be\n seen here"
-      }
+      },
+      "pending": "No pending notifications"
     },
     "tabs": {
       "all": "All",
-      "mentions": "Mentions"
+      "mentions": "Mentions",
+      "pending": "Pending"
     },
     "filter": {
       "assigned": "Assigned to me",

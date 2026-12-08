@@ -14,7 +14,9 @@
       "mark_archive": "归档",
       "mark_unarchive": "取消归档",
       "mark_snooze": "暂停",
-      "mark_unsnooze": "取消暂停"
+      "mark_unsnooze": "取消暂停",
+      "mark_pending": "稍后处理",
+      "mark_handled": "已处理"
     },
     "toasts": {
       "read": "通知已标记为已读",
@@ -22,7 +24,8 @@
       "archived": "通知已标记为已归档",
       "unarchived": "通知已标记为未归档",
       "snoozed": "通知已暂停",
-      "unsnoozed": "通知已取消暂停"
+      "unsnoozed": "通知已取消暂停",
+      "pending_failed": "更新待处理状态失败，请重试"
     },
     "empty_state": {
       "detail": {
@@ -35,11 +38,13 @@
       "mentions": {
         "title": "没有分配的工作项",
         "description": "在这里可以看到分配给您的工作项的更新"
-      }
+      },
+      "pending": "没有待处理消息"
     },
     "tabs": {
       "all": "全部",
-      "mentions": "提及"
+      "mentions": "提及",
+      "pending": "待处理"
     },
     "filter": {
       "assigned": "分配给我",

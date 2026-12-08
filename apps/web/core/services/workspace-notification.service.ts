@@ -45,6 +45,13 @@ export class WorkspaceNotificationService extends APIService {
     }
   }
 
+  // 明确发送目标状态，让重复提交同一操作也能得到一致结果。
+  async setPending(workspaceSlug: string, notificationId: string, pending: boolean): Promise<void> {
+    const url = `/api/workspaces/${workspaceSlug}/users/notifications/${notificationId}/pending/`;
+    if (pending) await this.post(url);
+    else await this.delete(url);
+  }
+
   async updateNotificationById(
     workspaceSlug: string,
     notificationId: string,

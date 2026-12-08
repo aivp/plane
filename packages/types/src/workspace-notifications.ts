@@ -53,6 +53,7 @@ export type TNotification = {
   receiver: string | undefined;
   triggered_by: string | undefined;
   triggered_by_details: IUserLite | undefined;
+  pending_at: string | null;
   read_at: string | undefined;
   archived_at: string | undefined;
   snoozed_till: string | undefined;
@@ -72,6 +73,8 @@ export type TNotificationPaginatedInfoQueryParams = {
   snoozed?: boolean;
   archived?: boolean;
   mentioned?: boolean;
+  include_mentions?: boolean;
+  pending?: boolean;
   read?: boolean;
   per_page?: number;
   cursor?: string;
@@ -95,6 +98,7 @@ export type TNotificationPaginatedInfo = {
 export type TUnreadNotificationsCount = {
   total_unread_notifications_count: number;
   mention_unread_notifications_count: number;
+  pending_notifications_count: number;
 };
 
 export type TNotificationLite = {
