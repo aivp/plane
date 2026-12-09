@@ -61,6 +61,8 @@ class LarkOAuthProvider(Adapter):
                 raise LarkAPIError("Feishu OAuth response is missing user access token", payload=token_response)
 
             user_response = self.client.get_oauth_user_info(user_access_token)
+            # 记录本次飞书认证返回的身份，供应用回调核实通讯录可见性。
+            self.open_id = user_response.get("open_id")
             result = sync_lark_user_identity(
                 user_response,
                 source="oauth",
@@ -69,6 +71,17 @@ class LarkOAuthProvider(Adapter):
                 allow_create_user=self.allow_create_user,
             )
 
+            # 飞书也遵守交互式登录对停用账号和机器人账号的限制。
+            if not result.user.is_active and result.user.last_logout_time is not None:
+                raise AuthenticationException(
+                    error_code=AUTHENTICATION_ERROR_CODES["USER_ACCOUNT_DEACTIVATED"],
+                    error_message="USER_ACCOUNT_DEACTIVATED",
+                )
+            if result.user.is_bot:
+                raise AuthenticationException(
+                    error_code=AUTHENTICATION_ERROR_CODES["BOT_USER_LOGIN_FORBIDDEN"],
+                    error_message="BOT_USER_LOGIN_FORBIDDEN",
+                )
             user = self.save_user_data(user=result.user) if self.persist_user else result.user
             if self.callback:
                 self.callback(user, result.created_user, self.request)

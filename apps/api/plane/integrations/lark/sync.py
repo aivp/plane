@@ -3,15 +3,18 @@
 # See the LICENSE file for details.
 
 import hashlib
+import logging
 from collections.abc import Iterable
 from typing import Any
+
+from requests import RequestException
 
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
-from plane.db.models import Account, LarkSyncRun, LarkWorkspaceMemberExclusion, Workspace, WorkspaceMember
-from plane.integrations.lark.client import LarkAPIClient
+from plane.db.models import Account, LarkSyncRun, LarkWorkspaceMemberExclusion, Profile, Workspace, WorkspaceMember
+from plane.integrations.lark.client import LarkAPIClient, LarkAPIError
 from plane.integrations.lark.identity import normalize_lark_user, stable_lark_identity, sync_lark_user_identity
 
 
@@ -50,6 +53,62 @@ def exclude_lark_workspace_member_from_sync(workspace_member: WorkspaceMember, *
             "excluded_at": timezone.now(),
         },
     )
+
+
+def join_default_workspace_on_login(user, client: LarkAPIClient, open_id: str | None) -> Workspace | None:
+    config = client.config
+    if not config.auto_sync_enabled or not config.default_workspace_slug:
+        return None
+    workspace = Workspace.objects.filter(slug=config.default_workspace_slug).first()
+    if not workspace:
+        return None
+
+    # 已有成员直接进入；新成员用租户凭证按本次登录身份查通讯录。
+    members = WorkspaceMember.objects.filter(workspace=workspace, member=user)
+    already_member = members.filter(is_active=True).exists()
+    if not already_member:
+        if not open_id:
+            return None
+        try:
+            contact = client.get_user(open_id)
+        except (LarkAPIError, RequestException) as exc:
+            logging.getLogger(__name__).info("Feishu login contact lookup failed: %s", type(exc).__name__)
+            return None
+        status = contact.get("status") or {}
+        if (
+            contact.get("open_id") != open_id
+            or not isinstance(status, dict)
+            or status.get("is_activated") is not True
+            or status.get("is_unjoin")
+            or not is_active_lark_user(contact)
+        ):
+            return None
+
+    # 写入前复核成员和排除记录，避免重复登录改变角色或恢复手动移除的成员。
+    with transaction.atomic():
+        if already_member:
+            if not members.select_for_update().filter(is_active=True).first():
+                return None
+        else:
+            # 锁定历史成员行，与管理员移除或用户退出串行处理。
+            member = members.select_for_update().first()
+            if LarkWorkspaceMemberExclusion.objects.filter(workspace=workspace, user=user, is_active=True).exists():
+                return None
+            role = sanitize_workspace_role(config.default_workspace_role)
+            if member is None:
+                member, _ = WorkspaceMember.objects.select_for_update().get_or_create(
+                    workspace=workspace, member=user, defaults={"role": role}
+                )
+            if not member.is_active:
+                member.is_active = True
+                member.role = role
+                member.save(update_fields=["is_active", "role", "updated_at"])
+
+        # 标记引导完成，让前端刷新或再次登录时也能进入工作区。
+        Profile.objects.filter(user=user).exclude(is_onboarded=True, last_workspace_id=workspace.id).update(
+            is_onboarded=True, last_workspace_id=workspace.id, updated_at=timezone.now()
+        )
+    return workspace
 
 
 class LarkContactSyncService:
