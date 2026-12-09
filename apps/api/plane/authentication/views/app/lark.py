@@ -13,6 +13,7 @@ from plane.authentication.utils.host import base_host
 from plane.authentication.utils.login import user_login
 from plane.authentication.utils.redirection_path import get_redirection_path
 from plane.authentication.utils.user_auth_workflow import post_user_auth_workflow
+from plane.integrations.lark.sync import join_default_workspace_on_login
 from plane.license.models import Instance
 from plane.utils.path_validator import get_safe_redirect_url
 
@@ -21,6 +22,7 @@ class LarkOauthInitiateEndpoint(View):
     def get(self, request):
         request.session["host"] = base_host(request=request, is_app=True)
         next_path = request.GET.get("next_path")
+        request.session.pop("next_path", None)
         if next_path:
             request.session["next_path"] = str(next_path)
 
@@ -73,6 +75,11 @@ class LarkCallbackEndpoint(View):
             provider = LarkOAuthProvider(request=request, code=code, callback=post_user_auth_workflow)
             user = provider.authenticate()
             user_login(request=request, user=user, is_app=True)
+            workspace = join_default_workspace_on_login(user, provider.client, provider.open_id)
+            # 普通登录和从引导页重登直接进入默认工作区；业务深链接沿用原跳转流程。
+            if workspace and (not next_path or next_path.rstrip("/") in {"", "/onboarding"}):
+                origin = base_host(request=request, is_app=True).rstrip("/")
+                return HttpResponseRedirect(f"{origin}/{workspace.slug}/")
             path = next_path if next_path else get_redirection_path(user=user)
             return HttpResponseRedirect(
                 get_safe_redirect_url(base_url=base_host(request=request, is_app=True), next_path=path, params={})
