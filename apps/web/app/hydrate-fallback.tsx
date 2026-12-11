@@ -3,15 +3,18 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { LogoSpinner } from "@/components/common/logo-spinner";
 
-export function HydrateFallback() {
-  const [mounted, setMounted] = useState(false);
+// 快照只取决于 React 是否正在接管静态 HTML，无需监听外部事件。
+const subscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
 
-  // 预渲染和浏览器首帧共用空占位，挂载后再显示当前主题的动画。
-  useEffect(() => setMounted(true), []);
-  if (!mounted) return <div />;
+export function HydrateFallback() {
+  // 预渲染和接管时共用空占位，普通客户端渲染直接显示主题动画。
+  const hydrated = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
+  if (!hydrated) return <div />;
 
   return (
     <div className="relative flex h-screen w-full items-center justify-center bg-canvas">
