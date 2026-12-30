@@ -43,6 +43,32 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 
 
+class WorkItemSubscriberUpdateSerializer(serializers.Serializer):
+    # 限制原始数组长度，避免用大量重复 ID 绕过批量上限。
+    add = serializers.ListField(child=serializers.UUIDField(), max_length=100, required=False)
+    remove = serializers.ListField(child=serializers.UUIDField(), max_length=100, required=False)
+
+    def to_internal_value(self, data):
+        # DRF 默认会忽略拼错的字段，并把整数当 UUID，可能导致只执行半个请求。
+        if not isinstance(data, dict) or data.keys() - self.fields.keys():
+            raise serializers.ValidationError({"non_field_errors": ["Only add and remove are supported."]})
+        for field, ids in data.items():
+            if not isinstance(ids, list) or not all(isinstance(value, str) for value in ids):
+                raise serializers.ValidationError({field: "Expected a list of UUID strings."})
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        # 对同一用户的相反操作没有明确顺序，整批拒绝。
+        if set(attrs.get("add", [])) & set(attrs.get("remove", [])):
+            raise serializers.ValidationError("A user cannot appear in both add and remove.")
+        return attrs
+
+
+class WorkItemSubscriberListSerializer(serializers.Serializer):
+    # 查询和更新都返回完整的可见知会人 ID 列表。
+    subscriber_ids = serializers.ListField(child=serializers.UUIDField())
+
+
 class IssueSerializer(BaseSerializer):
     """
     Comprehensive work item serializer with full relationship management.

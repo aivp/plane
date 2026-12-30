@@ -74,3 +74,4 @@ from .invite import WorkspaceInvitationsViewset
 from .sticky import StickyViewSet
 
 from .agent import AgentIssueClaimAPIEndpoint, AgentIssueListAPIEndpoint, AgentTaskUpdateAPIEndpoint
+from .issue_subscriber import IssueSubscriberAPIEndpoint
