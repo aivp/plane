@@ -18,6 +18,7 @@ from plane.api.views import (
     WorkspaceIssueAPIEndpoint,
     IssueSearchEndpoint,
     IssueRelationListCreateAPIEndpoint,
+    IssueSubscriberAPIEndpoint,
 )
 
 # Deprecated url patterns
@@ -86,6 +87,17 @@ old_url_patterns = [
 
 # New url patterns with work-items as the prefix
 new_url_patterns = [
+    # 两个入口共用权限校验和写入逻辑，方便脚本直接使用 IOT-110。
+    path(
+        "workspaces/<str:slug>/work-items/<str:project_identifier>-<int:issue_identifier>/subscribers/",
+        IssueSubscriberAPIEndpoint.as_view(http_method_names=["get", "patch"]),
+        name="work-item-subscribers-by-identifier",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/work-items/<uuid:issue_id>/subscribers/",
+        IssueSubscriberAPIEndpoint.as_view(http_method_names=["get", "patch"]),
+        name="work-item-subscribers",
+    ),
     path(
         "workspaces/<str:slug>/work-items/search/",
         IssueSearchEndpoint.as_view(http_method_names=["get"]),

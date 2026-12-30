@@ -3,11 +3,14 @@
 # See the LICENSE file for details.
 
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
-from plane.db.models import Issue, IssueAssignee, Project, ProjectMember, State
+from plane.db.models import Issue, IssueAssignee, IssueSubscriber, Project, ProjectMember, State, WorkspaceMember
+from plane.tests.factories import UserFactory, WorkspaceFactory
 
 
 @pytest.fixture
@@ -194,3 +197,127 @@ class TestWorkItemAttachmentUpload:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["attachment"]["attributes"]["type"] == "text/html"
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+class TestWorkItemSubscribers:
+    # 两种路由必须指向同一份网页端订阅数据。
+    @pytest.fixture
+    def urls(self, issue):
+        root = f"/api/v1/workspaces/{issue.workspace.slug}"
+        return (
+            f"{root}/work-items/tp-{issue.sequence_id}/subscribers/",
+            f"{root}/projects/{issue.project_id}/work-items/{issue.id}/subscribers/",
+        )
+
+    @pytest.fixture
+    def member(self, project):
+        # 使用真实的项目和工作区成员关系，覆盖两层权限校验。
+        user = UserFactory()
+        WorkspaceMember.objects.create(workspace=project.workspace, member=user, role=15)
+        ProjectMember.objects.create(project=project, member=user, role=15)
+        return user
+
+    def test_patch_and_read_from_both_routes(self, api_key_client, urls, project, issue, create_user, member):
+        # 普通成员可批量增删，重试不会覆盖其他知会人或改动负责人。
+        ProjectMember.objects.filter(project=project, member=create_user).update(role=15)
+        IssueAssignee.objects.create(issue=issue, project=project, assignee=create_user)
+        me, other = str(create_user.id), str(member.id)
+        assert api_key_client.get(urls[0]).json() == {"subscriber_ids": []}
+        response = api_key_client.patch(urls[1], {"add": [me, other, other]}, format="json")
+        assert response.status_code == 200
+        assert set(response.json()["subscriber_ids"]) == {me, other}
+        for url in urls:
+            response = api_key_client.patch(url, {"add": [other], "remove": [me]}, format="json")
+            assert response.json() == {"subscriber_ids": [other]}
+        assert api_key_client.get(urls[1]).json() == {"subscriber_ids": [other]}
+        assert issue.issue_subscribers.count() == 1
+        assert list(issue.assignees.values_list("id", flat=True)) == [create_user.id]
+
+        # 网页端能立即读到新订阅，移除后可以重新添加。
+        api_key_client.force_authenticate(user=create_user)
+        web = f"/api/workspaces/{issue.workspace.slug}/projects/{project.id}/issues/{issue.id}/"
+        assert api_key_client.get(web + "issue-subscriber-ids/").json() == [other]
+        assert api_key_client.post(web + "issue-subscribers/", {"subscriber": me}, format="json").status_code == 201
+
+    def test_invalid_batch_changes_nothing(self, api_key_client, urls, issue, create_user, member):
+        # 无效成员、冲突和越界请求都不能留下部分变更。
+        IssueSubscriber.objects.create(issue=issue, project=issue.project, subscriber=create_user)
+        me, other = str(create_user.id), str(member.id)
+        for body in (
+            {"add": [other, str(uuid4())], "remove": [me]},
+            {"add": [other], "remove": [other]},
+            {"add": other},
+            {"remove": ["invalid"]},
+            {"add": [other], "remove": [123]},
+            {"add": [other], "remvoe": [me]},
+            {"remove": [me] * 101},
+            {"add": [other] * 101},
+        ):
+            assert api_key_client.patch(urls[0], body, format="json").status_code == 400
+        assert api_key_client.patch(urls[1], {}, format="json").json() == {"subscriber_ids": [me]}
+        assert api_key_client.patch(urls[0], {"add": [other] * 100}, format="json").json() == {
+            "subscriber_ids": [me, other]
+        }
+
+    @pytest.mark.parametrize("target", ["bot", "guest", "inactive", "left_workspace"])
+    def test_ineligible_target(self, target, api_key_client, urls, project, member):
+        # 与网页端一致，不能把机器人、访客或停用成员加为知会人。
+        if target == "bot":
+            member.is_bot = True
+            member.save(update_fields=["is_bot"])
+        elif target == "guest":
+            ProjectMember.objects.filter(project=project, member=member).update(role=5)
+        elif target == "inactive":
+            ProjectMember.objects.filter(project=project, member=member).update(is_active=False)
+        else:
+            WorkspaceMember.objects.filter(workspace=project.workspace, member=member).update(is_active=False)
+        body = {"add": [str(member.id)]}
+        assert api_key_client.patch(urls[1], body, format="json").status_code == 400
+        assert not IssueSubscriber.objects.exists()
+
+    def test_guest_and_outsider(self, api_key_client, urls, project, create_user, member):
+        # 访客即便能查看任务也不能管理订阅，退出项目后不能读取。
+        project.guest_view_all_features = True
+        project.save(update_fields=["guest_view_all_features"])
+        caller = ProjectMember.objects.filter(project=project, member=create_user)
+        caller.update(role=5)
+        assert api_key_client.get(urls[0]).status_code == 200
+        assert api_key_client.patch(urls[1], {"remove": [str(member.id)]}, format="json").status_code == 403
+        caller.update(is_active=False)
+        assert api_key_client.get(urls[1]).status_code == 404
+        assert api_key_client.patch(urls[0], {"add": [str(member.id)]}, format="json").status_code == 404
+
+    def test_hidden_subscribers_are_not_exposed_or_removed(self, api_key_client, urls, issue, member):
+        # 已退出项目的用户不再可见，也不能通过批量移除绕过网页权限。
+        subscription = IssueSubscriber.objects.create(issue=issue, project=issue.project, subscriber=member)
+        ProjectMember.objects.filter(project=issue.project, member=member).update(is_active=False)
+        assert api_key_client.get(urls[1]).json() == {"subscriber_ids": []}
+        response = api_key_client.patch(urls[0], {"remove": [str(member.id)]}, format="json")
+        assert response.json() == {"subscriber_ids": []}
+        assert IssueSubscriber.objects.filter(pk=subscription.pk).exists()
+
+    def test_scoping_and_authentication(self, api_client, api_token, urls, issue):
+        # 未认证、项目与任务不匹配、其他工作区的 Key 均不能访问。
+        assert api_client.get(urls[0]).status_code in (401, 403)
+        api_client.credentials(HTTP_X_API_KEY=api_token.token)
+        assert api_client.get(urls[1].replace(str(issue.project_id), str(uuid4()))).status_code == 404
+        assert api_client.get(urls[0].replace(issue.workspace.slug, "other")).status_code == 404
+        api_token.workspace = WorkspaceFactory()
+        api_token.save(update_fields=["workspace"])
+        assert api_client.get(urls[0]).status_code == 404
+
+    @pytest.mark.parametrize("scope", ["draft", "archived", "archived_project", "triage"])
+    def test_non_editable_issue(self, scope, api_key_client, urls, issue, member):
+        # 草稿、归档及分诊任务遵守已有任务管理器的可见范围。
+        if scope == "draft":
+            Issue.objects.filter(pk=issue.pk).update(is_draft=True)
+        elif scope == "archived":
+            Issue.objects.filter(pk=issue.pk).update(archived_at=timezone.localdate())
+        elif scope == "archived_project":
+            Project.objects.filter(pk=issue.project_id).update(archived_at=timezone.now())
+        else:
+            State.objects.filter(pk=issue.state_id).update(group="triage", is_triage=True)
+        assert api_key_client.get(urls[0]).status_code == 404
+        assert api_key_client.patch(urls[1], {"add": [str(member.id)]}, format="json").status_code == 404
