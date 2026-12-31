@@ -221,7 +221,7 @@ class ProjectSerializer(BaseSerializer):
     sort_order = serializers.FloatField(read_only=True)
     member_role = serializers.IntegerField(read_only=True)
     is_deployed = serializers.BooleanField(read_only=True)
-    cover_image_url = serializers.CharField(read_only=True)
+    cover_image_url = serializers.CharField(read_only=True, allow_null=True)
 
     class Meta:
         model = Project
@@ -305,7 +305,7 @@ class ProjectLiteSerializer(BaseSerializer):
     and basic metadata optimized for list views and references.
     """
 
-    cover_image_url = serializers.CharField(read_only=True)
+    cover_image_url = serializers.CharField(read_only=True, allow_null=True)
 
     class Meta:
         model = Project

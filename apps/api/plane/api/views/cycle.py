@@ -19,7 +19,7 @@ from django.db.models import (
 )
 
 # Third party imports
-from rest_framework import status
+from rest_framework import fields, status
 from rest_framework.response import Response
 from drf_spectacular.utils import OpenApiRequest, OpenApiResponse
 
@@ -33,6 +33,7 @@ from plane.api.serializers import (
     CycleCreateSerializer,
     CycleUpdateSerializer,
     IssueSerializer,
+    IssueResponseSerializer,
 )
 from plane.app.permissions import ProjectEntityPermission
 from plane.bgtasks.issue_activities_task import issue_activity
@@ -77,6 +78,21 @@ from plane.utils.openapi import (
     UNARCHIVED_RESPONSE,
     REQUIRED_FIELDS_RESPONSE,
 )
+
+
+# 仅用于接口说明，兼容客户端重复传递路径中的项目编号，实际归属以路径为准。
+class CycleCreatePayload(CycleCreateSerializer):
+    project_id = fields.UUIDField(required=False, help_text="Redundant project ID. The path takes precedence.")
+
+    class Meta(CycleCreateSerializer.Meta):
+        fields = [*CycleCreateSerializer.Meta.fields, "project_id"]
+
+
+class ArchivedCycle(CycleSerializer):
+    # 没有估算数据时聚合结果为 null，不改变其他周期接口的序列化行为。
+    total_estimates = fields.FloatField(read_only=True, allow_null=True)
+    completed_estimates = fields.FloatField(read_only=True, allow_null=True)
+    started_estimates = fields.FloatField(read_only=True, allow_null=True)
 
 
 class CycleListCreateAPIEndpoint(BaseAPIView):
@@ -287,7 +303,7 @@ class CycleListCreateAPIEndpoint(BaseAPIView):
         summary="Create cycle",
         description="Create a new development cycle with specified name, description, and date range. Supports external ID tracking for integration purposes.",  # noqa: E501
         request=OpenApiRequest(
-            request=CycleCreateSerializer,
+            request=CycleCreatePayload,
             examples=[CYCLE_CREATE_EXAMPLE],
         ),
         responses={
@@ -777,7 +793,7 @@ class CycleArchiveUnarchiveAPIEndpoint(BaseAPIView):
         request={},
         responses={
             200: create_paginated_response(
-                CycleSerializer,
+                ArchivedCycle,
                 "PaginatedArchivedCycleResponse",
                 "Paginated list of archived cycles",
                 "Paginated Archived Cycles",
@@ -890,7 +906,7 @@ class CycleIssueListCreateAPIEndpoint(BaseAPIView):
         request={},
         responses={
             200: create_paginated_response(
-                IssueSerializer,
+                IssueResponseSerializer,
                 "PaginatedCycleIssueResponse",
                 "Paginated list of cycle work items",
                 "Paginated Cycle Work Items",
@@ -957,7 +973,7 @@ class CycleIssueListCreateAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Cycle work items added",
-                response=CycleIssueSerializer,
+                response=CycleIssueSerializer(many=True),
                 examples=[CYCLE_ISSUE_EXAMPLE],
             ),
             400: REQUIRED_FIELDS_RESPONSE,

@@ -19,8 +19,10 @@ from drf_spectacular.utils import OpenApiResponse, OpenApiRequest
 # Module imports
 from plane.api.serializers import (
     IssueSerializer,
+    IssueResponseSerializer,
     ModuleIssueSerializer,
     ModuleSerializer,
+    ModuleResponseSerializer,
     ModuleLiteSerializer,
     ModuleIssueRequestSerializer,
     ModuleCreateSerializer,
@@ -183,7 +185,7 @@ class ModuleListCreateAPIEndpoint(BaseAPIView):
         responses={
             201: OpenApiResponse(
                 description="Module created",
-                response=ModuleSerializer,
+                response=ModuleResponseSerializer,
                 examples=[MODULE_EXAMPLE],
             ),
             400: INVALID_REQUEST_RESPONSE,
@@ -255,7 +257,7 @@ class ModuleListCreateAPIEndpoint(BaseAPIView):
         ],
         responses={
             200: create_paginated_response(
-                ModuleSerializer,
+                ModuleResponseSerializer,
                 "PaginatedModuleResponse",
                 "Paginated list of modules",
                 "Paginated Modules",
@@ -437,12 +439,12 @@ class ModuleDetailAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Module updated successfully",
-                response=ModuleSerializer,
+                response=ModuleResponseSerializer,
                 examples=[MODULE_EXAMPLE],
             ),
             400: OpenApiResponse(
                 description="Invalid request data",
-                response=ModuleSerializer,
+                response=ModuleResponseSerializer,
                 examples=[MODULE_UPDATE_EXAMPLE],
             ),
             404: OpenApiResponse(description="Module not found"),
@@ -509,7 +511,7 @@ class ModuleDetailAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Module",
-                response=ModuleSerializer,
+                response=ModuleResponseSerializer,
                 examples=[MODULE_EXAMPLE],
             ),
             404: OpenApiResponse(description="Module not found"),
@@ -633,7 +635,7 @@ class ModuleIssueListCreateAPIEndpoint(BaseAPIView):
         request={},
         responses={
             200: create_paginated_response(
-                IssueSerializer,
+                IssueResponseSerializer,
                 "PaginatedModuleIssueResponse",
                 "Paginated list of module work items",
                 "Paginated Module Work Items",
@@ -702,7 +704,7 @@ class ModuleIssueListCreateAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Module issues added",
-                response=ModuleIssueSerializer,
+                response=ModuleIssueSerializer(many=True),
                 examples=[MODULE_ISSUE_EXAMPLE],
             ),
             400: REQUIRED_FIELDS_RESPONSE,
@@ -839,7 +841,7 @@ class ModuleIssueDetailAPIEndpoint(BaseAPIView):
         ],
         responses={
             200: create_paginated_response(
-                IssueSerializer,
+                IssueResponseSerializer,
                 "PaginatedModuleIssueDetailResponse",
                 "Paginated list of module work item details",
                 "Module Work Item Details",
@@ -1045,7 +1047,7 @@ class ModuleArchiveUnarchiveAPIEndpoint(BaseAPIView):
         request={},
         responses={
             200: create_paginated_response(
-                ModuleSerializer,
+                ModuleResponseSerializer,
                 "PaginatedArchivedModuleResponse",
                 "Paginated list of archived modules",
                 "Paginated Archived Modules",

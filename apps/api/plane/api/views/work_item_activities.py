@@ -4,7 +4,7 @@
 
 from django.conf import settings
 from django.db.models import Exists, F, OuterRef, Q
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -34,6 +34,33 @@ class ActivityQuery(serializers.Serializer):
         return attrs
 
 
+# 活动是历史事件与当前可见任务信息的组合，仅用于描述接口返回结构。
+class WorkspaceActivity(serializers.Serializer):
+    id = serializers.UUIDField()
+    created_at = serializers.DateTimeField()
+    field = serializers.CharField()
+    old_value = serializers.CharField(allow_null=True, allow_blank=True)
+    new_value = serializers.CharField(allow_null=True, allow_blank=True)
+    actor_id = serializers.UUIDField()
+    actor = serializers.CharField(allow_blank=True)
+    project_id = serializers.UUIDField()
+    project = serializers.CharField()
+    issue_id = serializers.UUIDField()
+    identifier = serializers.CharField()
+    title = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    url = serializers.URLField()
+
+
+class WorkspaceActivityPage(serializers.Serializer):
+    # 最后一页没有游标，不能沿用普通偏移分页的字符串游标。
+    results = WorkspaceActivity(many=True)
+    count = serializers.IntegerField()
+    total_count = serializers.IntegerField()
+    next_cursor = serializers.UUIDField(allow_null=True)
+    next_page_results = serializers.BooleanField()
+
+
 def can_view(user_id):
     # 与任务的成员规则一致，受限访客只能查看自己创建的任务。
     members = ProjectMember.objects.filter(
@@ -56,7 +83,23 @@ def can_view(user_id):
 class WorkspaceActivityAPIEndpoint(BaseAPIView):
     serializer_class = ActivityQuery
 
-    @extend_schema(tags=["Work Items"], parameters=[ActivityQuery], responses={200: dict})
+    @extend_schema(
+        tags=["Work Items"],
+        parameters=[
+            ActivityQuery,
+            OpenApiParameter(
+                "X-Plane-Requester-Union-Id",
+                location=OpenApiParameter.HEADER,
+                description="Required when feishu=true.",
+            ),
+        ],
+        responses={
+            200: WorkspaceActivityPage,
+            400: {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+            403: inline_serializer(name="ActivityPermissionError", fields={"detail": serializers.CharField()}),
+            404: inline_serializer(name="ActivityNotFound", fields={"detail": serializers.CharField()}),
+        },
+    )
     def get(self, request, slug):
         """List visible state transitions in [start_time, end_time), newest first."""
         # 先限制 Key 可访问的工作区，服务 Key 不允许无绑定地跨工作区查询。

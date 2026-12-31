@@ -1,0 +1,10 @@
+# 固定 MinIO 上游源码版本，避免依赖已无法拉取的 minio/minio 镜像。
+FROM golang:1.25-bookworm AS build
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c
+
+# 复用测试镜像内的 Python 执行就绪检查。
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+COPY --from=build /go/bin/minio /usr/local/bin/minio
+USER 1000
+ENTRYPOINT ["minio", "server", "/export"]

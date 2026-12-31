@@ -350,6 +350,9 @@ def test_legacy_archive_routes(gateway, monkeypatch, scope, archive):
     assert sent[-1][0] == ("POST" if archive else "DELETE")
     if scope == "cycle":
         assert result["structuredContent"] == {"result": True}
+    else:
+        # 项目和模块归档成功后应返回空内容，不能包装成布尔值或 null。
+        assert result == {"content": [], "isError": False}
 
 
 def test_upload_rejects_unsupported_source_scheme(gateway, monkeypatch):

@@ -12,6 +12,7 @@ from .project import (
 )
 from .issue import (
     IssueSerializer,
+    IssueResponseSerializer,
     LabelCreateUpdateSerializer,
     LabelSerializer,
     IssueLinkSerializer,
@@ -42,6 +43,7 @@ from .cycle import (
 )
 from .module import (
     ModuleSerializer,
+    ModuleResponseSerializer,
     ModuleIssueSerializer,
     ModuleLiteSerializer,
     ModuleIssueRequestSerializer,

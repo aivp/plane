@@ -20,6 +20,7 @@ class UserLiteSerializer(BaseSerializer):
 
     avatar_url = serializers.CharField(
         help_text="Avatar URL",
+        allow_null=True,
         read_only=True,
     )
 

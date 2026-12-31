@@ -158,7 +158,7 @@ https://<APP_DOMAIN>/god-mode/authentication/lark
 
 `mcp` 服务默认随 Compose 启动，由 Caddy 暴露在 `https://<APP_DOMAIN>/mcp`。部署端不配置、保存或固定任何 Plane API Key、Workspace Slug 或 Plane Host，也不需要 OAuth Client。
 
-默认 MCP 接口暴露 75 个兼容的内部项目管理工具和一个个人待办链接工具，不再直接暴露上游全部 177 个工具。保留项目、工作项、周期、模块、Intake、状态、标签、评论、活动、附件、链接、关系和成员能力；Release、Customer、Initiative、Milestone、Page、自定义属性、工作项类型、关系定义、工时、Role、项目估算和 Feature 管理默认隐藏。
+默认 MCP 接口提供 **77 个工具**，包括 75 个旧版兼容工具、个人待办链接和工作区状态历史查询。升级时按[工具契约审核](./plane-mcp-deployment-assessment.md#工具契约审核)核对注册顺序、说明、参数及返回结构。
 
 `get_my_todos_link` 返回当前工作区的「打开我的待办」链接。点击后由 Plane 网页会话加载自己的可见待办。发布此功能时先更新 API 和 Web，再更新 MCP。
 
@@ -244,6 +244,29 @@ X-Plane-Api-Host-Url: https://<调用方的 Plane 域名>
 Query 参数名不区分大小写，也可写成 `plane_api_key`、`plane_workspace_slug` 和 `plane_api_host_url`。Header 和 Query 同时出现时必须值相同，否则请求会被拒绝。
 
 > 安全提示：URL Query 可能被客户端、CDN、反向代理或 APM 记录。MCP 容器已关闭 Uvicorn access log，但无法控制外部平台日志；支持 Header 时仍应优先使用 Header。不要把含真实 API Key 的完整 URL 提交到仓库、工单或聊天记录。
+
+### 工作区状态历史查询
+
+先确保 Plane API 支持 `GET /api/v1/workspaces/{slug}/work-item-activities/`，再升级 MCP。使用上面的连接配置发送以下 JSON-RPC 请求，可查询 API Key 所属用户在指定北京时间内将任务改为 Done 的记录。时间范围含起点、不含终点。
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "list_workspace_work_item_activities",
+    "arguments": {
+      "start_time": "2026-12-28T12:00:00+08:00",
+      "end_time": "2026-12-31T17:32:57+08:00",
+      "new_value": "Done",
+      "per_page": 50
+    }
+  }
+}
+```
+
+从 `result.structuredContent` 读取结果。若有 `retry_after`，按提示秒数等待后重试当前页。若 `next_page_results` 为真，把 `next_cursor` 作为下一次的 `cursor`，保持其他条件不变。按活动 ID 去重后与 `total_count` 核对，同一任务可能有多次流转。使用共享 Key 的飞书 Agent 还需通过可信会话确认发送人身份。
 
 ## 验证
 

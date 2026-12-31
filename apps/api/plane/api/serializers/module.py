@@ -206,6 +206,11 @@ class ModuleSerializer(BaseSerializer):
         return data
 
 
+class ModuleResponseSerializer(ModuleSerializer):
+    # 实际输出会把只写的成员关系重新映射为 UUID 列表。
+    members = serializers.ListField(child=serializers.UUIDField(), read_only=True)
+
+
 class ModuleIssueSerializer(BaseSerializer):
     """
     Serializer for module-work item relationships with sub-item counting.

@@ -1,0 +1,54 @@
+# 仅与 docker-compose-test.yml 叠加。所有服务都不加载开发环境的 .env。
+services:
+  test-db:
+    env_file: !reset []
+  test-mq:
+    env_file: !reset []
+  test-minio:
+    env_file: !reset []
+    image: !reset null
+    build:
+      context: apps/mcp/tests/integration
+      dockerfile: Dockerfile.minio
+    entrypoint: !reset null
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:9000/minio/health/ready', timeout=3)"]
+
+  # 复用 API 测试的依赖就绪条件，仅替换测试执行器及其只读源码挂载。
+  api-tests:
+    env_file: !reset []
+    build: !override
+      context: .
+      dockerfile: apps/mcp/tests/integration/Dockerfile
+    working_dir: /mcp
+    entrypoint: !reset null
+    command: !reset null
+    extra_hosts: ["plane.test=127.0.0.1"]
+    environment:
+      NO_PROXY: "*"
+      WEB_URL: https://plane.test:8443
+      ALLOWED_HOSTS: plane.test
+      API_KEY_RATE_LIMIT: 10000/minute
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
+      # 隔离栈没有生产反向代理，签名直接指向临时 MinIO 的 S3 端点。
+      USE_MINIO: "0"
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME}
+      AWS_REGION: us-east-1
+      SSL_CERT_FILE: /tmp/plane.crt
+      REQUESTS_CA_BUNDLE: /tmp/plane.crt
+      MCP_TEST_WORKER: ${MCP_TEST_WORKER:-0}
+    tmpfs: [/tmp]
+    volumes: !override
+      - ./apps/api/plane:/api/plane:ro
+      - ./apps/api/templates:/api/templates:ro
+      - ./apps/mcp/src:/mcp/src:ro
+      - ./apps/mcp/tests:/mcp/tests:ro
+
+# 使用 Compose 随机项目名划分并行任务。运行阶段禁止访问外部网络。
+networks:
+  test_env:
+    internal: true

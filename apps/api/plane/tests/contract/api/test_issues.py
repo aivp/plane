@@ -9,7 +9,17 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
-from plane.db.models import Issue, IssueAssignee, IssueSubscriber, Project, ProjectMember, State, WorkspaceMember
+from plane.bgtasks.work_item_link_task import crawl_work_item_link_title
+from plane.db.models import (
+    Issue,
+    IssueAssignee,
+    IssueLink,
+    IssueSubscriber,
+    Project,
+    ProjectMember,
+    State,
+    WorkspaceMember,
+)
 from plane.tests.factories import UserFactory, WorkspaceFactory
 
 
@@ -51,6 +61,35 @@ def issue(db, workspace, project, state, create_user):
         state=state,
         created_by=create_user,
     )
+
+
+class StaleLinkWrite(AssertionError):
+    """仅标记后台保存旧快照导致 URL 回退的情况。"""
+
+
+@pytest.mark.contract
+@pytest.mark.xfail(strict=True, raises=StaleLinkWrite, reason="后台保存链接元数据时覆盖并发更新的 URL")
+def test_link_metadata_preserves_concurrent_edit(api_key_client, issue):
+    # 固定后台任务先读、用户后改、后台最后保存的顺序，不依赖线程调度或公网。
+    before, after = "https://example.test/first", "https://example.test/second"
+    link = IssueLink.objects.create(project=issue.project, issue=issue, url=before)
+    project_path = f"/api/v1/workspaces/{issue.workspace.slug}/projects/{issue.project_id}"
+    path = f"{project_path}/work-items/{issue.pk}/links/{link.pk}/"
+    with patch.object(crawl_work_item_link_title, "delay"):
+        assert api_key_client.patch(path, {"url": after}, format="json").status_code == 200
+    assert api_key_client.get(path).json()["url"] == after
+
+    # 使用已读取的旧对象，实际保存和最后的回读都走数据库。
+    metadata = {"url": before}
+    with (
+        patch("plane.bgtasks.work_item_link_task.crawl_work_item_link_title_and_favicon", return_value=metadata),
+        patch.object(IssueLink.objects, "get", return_value=link),
+    ):
+        crawl_work_item_link_title.run(str(link.pk), before)
+    current = api_key_client.get(path).json()
+    if current["url"] == before and current["metadata"] == metadata:
+        raise StaleLinkWrite(before)
+    assert current["url"] == after
 
 
 @pytest.mark.contract

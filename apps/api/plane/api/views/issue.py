@@ -29,12 +29,14 @@ from django.utils import timezone
 from django.conf import settings
 
 # Third party imports
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.response import Response
 
 # drf-spectacular imports
 from drf_spectacular.utils import (
     extend_schema,
+    inline_serializer,
+    PolymorphicProxySerializer,
     OpenApiResponse,
     OpenApiExample,
     OpenApiRequest,
@@ -50,6 +52,7 @@ from plane.api.serializers import (
     IssueRelationResponseSerializer,
     IssueRelationSerializer,
     IssueSerializer,
+    IssueResponseSerializer,
     LabelSerializer,
     IssueAttachmentUploadSerializer,
     IssueSearchSerializer,
@@ -226,7 +229,7 @@ class WorkspaceIssueAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Work item details",
-                response=IssueSerializer,
+                response=IssueResponseSerializer,
                 examples=[ISSUE_EXAMPLE],
             ),
             404: WORK_ITEM_NOT_FOUND_RESPONSE,
@@ -300,13 +303,24 @@ class IssueListCreateAPIEndpoint(BaseAPIView):
             EXPAND_PARAMETER,
         ],
         responses={
-            200: create_paginated_response(
-                IssueSerializer,
-                "PaginatedWorkItemResponse",
-                "Paginated list of work items",
-                "Paginated Work Items",
+            # 同时传入外部编号和来源时实际返回单条任务，其他查询才返回分页对象。
+            200: PolymorphicProxySerializer(
+                component_name="WorkItemQueryResult",
+                serializers=[
+                    create_paginated_response(IssueResponseSerializer, "PaginatedWorkItemResponse").response,
+                    IssueResponseSerializer,
+                ],
+                resource_type_field_name=None,
+                many=False,
             ),
-            400: INVALID_REQUEST_RESPONSE,
+            400: inline_serializer(
+                name="WorkItemQueryError",
+                fields={
+                    "pql": serializers.CharField(required=False),
+                    "failed_pql": serializers.CharField(required=False),
+                    "unsupported_parameters": serializers.ListField(child=serializers.CharField(), required=False),
+                },
+            ),
             404: PROJECT_NOT_FOUND_RESPONSE,
         },
     )
@@ -456,7 +470,7 @@ class IssueListCreateAPIEndpoint(BaseAPIView):
         responses={
             201: OpenApiResponse(
                 description="Work Item created successfully",
-                response=IssueSerializer,
+                response=IssueResponseSerializer,
                 examples=[ISSUE_EXAMPLE],
             ),
             400: INVALID_REQUEST_RESPONSE,
@@ -583,7 +597,7 @@ class IssueDetailAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="List of issues or issue details",
-                response=IssueSerializer,
+                response=IssueResponseSerializer,
                 examples=[ISSUE_EXAMPLE],
             ),
             400: INVALID_REQUEST_RESPONSE,
@@ -619,12 +633,12 @@ class IssueDetailAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Work Item updated successfully",
-                response=IssueSerializer,
+                response=IssueResponseSerializer,
                 examples=[ISSUE_EXAMPLE],
             ),
             201: OpenApiResponse(
                 description="Work Item created successfully",
-                response=IssueSerializer,
+                response=IssueResponseSerializer,
                 examples=[ISSUE_EXAMPLE],
             ),
             400: INVALID_REQUEST_RESPONSE,
@@ -778,7 +792,7 @@ class IssueDetailAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Work Item patched successfully",
-                response=IssueSerializer,
+                response=IssueResponseSerializer,
                 examples=[ISSUE_EXAMPLE],
             ),
             400: INVALID_REQUEST_RESPONSE,
@@ -1268,12 +1282,7 @@ class IssueLinkDetailAPIEndpoint(BaseAPIView):
             EXPAND_PARAMETER,
         ],
         responses={
-            200: create_paginated_response(
-                IssueLinkSerializer,
-                "PaginatedIssueLinkDetailResponse",
-                "Work item link details or paginated list",
-                "Work Item Link Details",
-            ),
+            200: IssueLinkSerializer,
             404: OpenApiResponse(description="Issue not found"),
         },
     )
@@ -1777,12 +1786,7 @@ class IssueActivityDetailAPIEndpoint(BaseAPIView):
             EXPAND_PARAMETER,
         ],
         responses={
-            200: create_paginated_response(
-                IssueActivitySerializer,
-                "PaginatedIssueActivityDetailResponse",
-                "Paginated list of work item activities",
-                "Work Item Activity Details",
-            ),
+            200: IssueActivitySerializer,
             400: INVALID_REQUEST_RESPONSE,
             404: ISSUE_NOT_FOUND_RESPONSE,
         },
@@ -1838,7 +1842,20 @@ class IssueAttachmentListCreateAPIEndpoint(BaseAPIView):
         ),
         responses={
             200: OpenApiResponse(
-                description="Presigned download URL generated successfully",
+                description="Presigned upload form and attachment metadata",
+                # 上传前返回签名表单和待确认附件，存储厂商决定表单字段。
+                response=inline_serializer(
+                    name="IssueAttachmentUploadResponse",
+                    fields={
+                        "upload_data": inline_serializer(
+                            name="AttachmentUploadForm",
+                            fields={"url": serializers.URLField(), "fields": serializers.DictField()},
+                        ),
+                        "asset_id": serializers.UUIDField(),
+                        "asset_url": serializers.CharField(),
+                        "attachment": IssueAttachmentSerializer(),
+                    },
+                ),
                 examples=[
                     OpenApiExample(
                         name="Work Item Attachment Response",
@@ -2009,7 +2026,7 @@ class IssueAttachmentListCreateAPIEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Work item attachment",
-                response=IssueAttachmentSerializer,
+                response=IssueAttachmentSerializer(many=True),
                 examples=[ISSUE_ATTACHMENT_EXAMPLE],
             ),
             400: INVALID_REQUEST_RESPONSE,
@@ -2171,15 +2188,8 @@ class IssueAttachmentDetailAPIEndpoint(BaseAPIView):
         ],
         request=OpenApiRequest(
             request={
-                "application/json": {
-                    "type": "object",
-                    "properties": {
-                        "is_uploaded": {
-                            "type": "boolean",
-                            "description": "Mark attachment as uploaded",
-                        }
-                    },
-                }
+                "type": "object",
+                "properties": {"is_uploaded": {"type": "boolean", "description": "Mark attachment as uploaded"}},
             },
             examples=[ATTACHMENT_UPLOAD_CONFIRM_EXAMPLE],
         ),
@@ -2257,7 +2267,10 @@ class IssueSearchEndpoint(BaseAPIView):
         responses={
             200: OpenApiResponse(
                 description="Work item search results",
-                response=IssueSearchSerializer,
+                # 实际搜索结果包在 issues 数组中。
+                response=inline_serializer(
+                    name="IssueSearchResults", fields={"issues": IssueSearchSerializer(many=True)}
+                ),
                 examples=[ISSUE_SEARCH_EXAMPLE],
             ),
             400: BAD_SEARCH_REQUEST_RESPONSE,

@@ -16,6 +16,9 @@ class StateSerializer(BaseSerializer):
     and automatic default state switching for workflow management.
     """
 
+    # 项目批量初始化的状态可以没有 slug，查询时允许空字符串。
+    slug = serializers.CharField(read_only=True, allow_blank=True)
+
     def validate(self, data):
         # If the default is being provided then make all other states default False
         if data.get("default", False):

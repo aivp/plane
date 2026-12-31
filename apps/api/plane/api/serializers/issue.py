@@ -8,6 +8,7 @@ from lxml import html
 from django.db import IntegrityError
 
 #  Third party imports
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 # Module imports
@@ -344,6 +345,23 @@ class IssueSerializer(BaseSerializer):
                 ]
 
         return data
+
+
+# to_representation 会补回写入时标记为只写的关系。默认返回 UUID，展开后为对象。
+RELATED_LIST = {
+    "type": "array",
+    "items": {"oneOf": [{"type": "string", "format": "uuid"}, {"type": "object"}]},
+}
+
+
+@extend_schema_field(RELATED_LIST)
+class RelatedListField(serializers.ListField):
+    """仅用于声明关系的两种输出形态。"""
+
+
+class IssueResponseSerializer(IssueSerializer):
+    assignees = RelatedListField(read_only=True)
+    labels = RelatedListField(read_only=True)
 
 
 class IssueLiteSerializer(BaseSerializer):
@@ -850,6 +868,7 @@ class IssueExpandSerializer(BaseSerializer):
     state = StateLiteSerializer(read_only=True)
     description = serializers.JSONField(source="description_json", read_only=True)
 
+    @extend_schema_field(RELATED_LIST)
     def get_labels(self, obj):
         expand = self.context.get("expand", [])
         if "labels" in expand:
@@ -857,6 +876,7 @@ class IssueExpandSerializer(BaseSerializer):
             return LabelLiteSerializer([il.label for il in obj.label_issue.all()], many=True).data
         return [il.label_id for il in obj.label_issue.all()]
 
+    @extend_schema_field(RELATED_LIST)
     def get_assignees(self, obj):
         expand = self.context.get("expand", [])
         if "assignees" in expand:
@@ -908,7 +928,7 @@ class IssueSearchSerializer(serializers.Serializer):
 
     id = serializers.CharField(required=True, help_text="Issue ID")
     name = serializers.CharField(required=True, help_text="Issue name")
-    sequence_id = serializers.CharField(required=True, help_text="Issue sequence ID")
+    sequence_id = serializers.IntegerField(required=True, help_text="Issue sequence ID")
     project__identifier = serializers.CharField(required=True, help_text="Project identifier")
     project_id = serializers.CharField(required=True, help_text="Project ID")
     workspace__slug = serializers.CharField(required=True, help_text="Workspace slug")
