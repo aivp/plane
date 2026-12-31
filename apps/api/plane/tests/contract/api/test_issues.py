@@ -321,3 +321,120 @@ class TestWorkItemSubscribers:
             State.objects.filter(pk=issue.state_id).update(group="triage", is_triage=True)
         assert api_key_client.get(urls[0]).status_code == 404
         assert api_key_client.patch(urls[1], {"add": [str(member.id)]}, format="json").status_code == 404
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+class TestWorkspaceActivities:
+    @pytest.fixture
+    def history(self, issue, create_user):
+        # 当前为 Todo，历史两次完成后又有评论，不能只看当前状态或最新一条。
+        from plane.db.models import IssueActivity
+
+        url = f"/api/v1/workspaces/{issue.workspace.slug}/work-item-activities/"
+        params = {
+            "start_time": "2026-12-28T12:00:00+08:00",
+            "end_time": "2026-12-31T17:32:57+08:00",
+            "field": "state",
+            "new_value": "Done",
+        }
+
+        def record(item, actor, stamp, field="state"):
+            row = IssueActivity.objects.create(
+                workspace=item.workspace,
+                project=item.project,
+                issue=item,
+                actor=actor,
+                field=field,
+                verb="updated",
+                old_value="Review",
+                new_value="Done",
+            )
+            IssueActivity.objects.filter(pk=row.pk).update(created_at=stamp)
+            return str(row.pk)
+
+        ids = [record(issue, create_user, params["start_time"]) for _ in range(2)]
+        record(issue, create_user, params["end_time"])
+        record(issue, create_user, "2026-12-30T08:00:00Z", "comment")
+        record(issue, UserFactory(), params["start_time"])
+        return url, params, ids, record
+
+    def test_history(self, api_key_client, history, issue, create_user, workspace):
+        # 跨项目、归档卡、相同时间的游标和左闭右开边界。
+        url, params, ids, record = history
+        other = Project.objects.create(name="Other", identifier="OT", workspace=workspace)
+        ProjectMember.objects.create(project=other, member=create_user, role=15)
+        archived = Issue.objects.create(project=other, workspace=workspace, name="Archived", archived_at=timezone.now())
+        ids.append(record(archived, create_user, params["start_time"]))
+        seen = []
+        for _ in range(3):
+            response = api_key_client.get(url, {**params, "per_page": 1})
+            assert response.status_code == 200
+            page = response.json()
+            assert page["total_count"] == 3
+            row = page["results"][0]
+            assert row["title"] in (issue.name, "Archived")
+            assert row["actor_id"] == str(create_user.pk)
+            seen.append(row["id"])
+            params["cursor"] = page["next_cursor"]
+        assert not params.pop("cursor")
+        assert seen == sorted(ids, reverse=True)
+        assert api_key_client.get(url, {**params, "project_id": other.id}).json()["total_count"] == 1
+        assert api_key_client.get(url, {**params, "old_value": "Backlog"}).json()["total_count"] == 0
+
+    def test_feishu_visibility(self, api_key_client, history, project, create_user, workspace, issue):
+        from plane.db.models import Account
+
+        # 机器人和发送人须同时可见，默认操作人必须是发送人。
+        url, params, _, record = history
+        user = UserFactory()
+        WorkspaceMember.objects.create(workspace=workspace, member=user, role=15)
+        Account.objects.create(user=user, provider="lark", provider_account_id="on_sender")
+        headers = {"HTTP_X_PLANE_REQUESTER_UNION_ID": "on_sender"}
+        record(issue, user, params["start_time"])
+        # 账号已绑定但已退出工作区时应返回权限错误，避免误报为零次变更。
+        membership = WorkspaceMember.objects.filter(workspace=workspace, member=user)
+        membership.update(is_active=False)
+        assert api_key_client.get(url, params, **headers).status_code == 403
+        membership.update(is_active=True)
+        assert api_key_client.get(url, params, **headers).json()["total_count"] == 0
+        ProjectMember.objects.create(project=project, member=user, role=15)
+        rows = api_key_client.get(url, params, **headers).json()["results"]
+        assert [r["actor_id"] for r in rows] == [str(user.id)]
+        assert api_key_client.get(url, {**params, "actor_id": create_user.id}, **headers).json()["total_count"] == 2
+        ProjectMember.objects.filter(project=project, member=create_user).update(is_active=False)
+        assert api_key_client.get(url, params, **headers).json()["total_count"] == 0
+
+    def test_invalid_or_unbound(self, api_key_client, api_token, history):
+        # 非法条件不能静默扩大范围，身份未绑定时不能回退到 Key 所有人。
+        url, params, _, _ = history
+        for invalid in (
+            {"cursor": "bad"},
+            {"per_page": 0},
+            {"actor_id": "bad"},
+            {"start_time": params["end_time"]},
+            {"field": "comment"},
+        ):
+            assert api_key_client.get(url, {**params, **invalid}).status_code == 400
+        assert api_key_client.get(url, params, HTTP_X_PLANE_REQUESTER_UNION_ID="on_missing").status_code == 403
+        api_token.workspace = WorkspaceFactory()
+        api_token.save()
+        assert api_key_client.get(url, params).status_code == 404
+
+    def test_guest_and_hidden_tasks(self, api_key_client, history, project, issue, create_user):
+        # 发起人不能借操作人参数或缺失的身份头绕过可见性。
+        url, params, _, _ = history
+        assert api_key_client.get(url, {**params, "feishu": True}).status_code == 403
+        assert api_key_client.get(url, {**params, "cursor": uuid4()}).status_code == 400
+        ProjectMember.objects.filter(project=project, member=create_user).update(role=5)
+        Project.objects.filter(pk=project.pk).update(guest_view_all_features=False)
+        Issue.objects.filter(pk=issue.pk).update(created_by=create_user)
+        assert api_key_client.get(url, params).json()["total_count"] == 2
+        Issue.objects.filter(pk=issue.pk).update(created_by=UserFactory())
+        assert api_key_client.get(url, params).json()["total_count"] == 0
+        Project.objects.filter(pk=project.pk).update(guest_view_all_features=True)
+        assert api_key_client.get(url, params).json()["total_count"] == 2
+        Issue.objects.filter(pk=issue.pk).update(is_draft=True)
+        assert api_key_client.get(url, params).json()["total_count"] == 0
+        Issue.objects.filter(pk=issue.pk).update(is_draft=False, deleted_at=timezone.now())
+        assert api_key_client.get(url, params).json()["total_count"] == 0
