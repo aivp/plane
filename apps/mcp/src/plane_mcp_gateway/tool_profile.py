@@ -102,6 +102,7 @@ _PROJECT_MANAGEMENT_TOOLS = (
     workspaces.get_workspace_members,
     pql.get_pql_reference,
     get_my_todos_link,
+    work_item_activities.list_workspace_work_item_activities,
 )
 PROJECT_MANAGEMENT_TOOL_NAMES = frozenset(
     fn.__name__ for fn in _PROJECT_MANAGEMENT_TOOLS

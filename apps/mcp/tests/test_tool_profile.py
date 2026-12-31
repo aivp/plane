@@ -10,7 +10,7 @@ async def test_default_mcp_exposes_exact_project_management_tool_profile():
     tools = await app.state.fastmcp_server.list_tools(run_middleware=False)
     tool_names = {tool.name for tool in tools}
 
-    assert len(tools) == 76
+    assert len(tools) == 77
     assert len(tools) <= 80
     assert tool_names == PROJECT_MANAGEMENT_TOOL_NAMES
 
@@ -33,6 +33,7 @@ async def test_project_management_profile_keeps_core_workflows():
         "create_work_item_comment",
         "upload_work_item_attachment_from_url",
         "get_workspace_members",
+        "list_workspace_work_item_activities",
     } <= tool_names
 
 
@@ -77,5 +78,6 @@ async def test_discovered_tools_match_v0211():
         actual[tool.name] = hashlib.sha256(payload).hexdigest()
     # 单独验证新增入口，其余 75 个工具仍与旧协议完全匹配。
     actual.pop("get_my_todos_link")
+    actual.pop("list_workspace_work_item_activities")
     assert list(actual) == list(expected)
     assert actual == expected
