@@ -416,3 +416,40 @@ def test_my_todos_link_does_not_read_plane_work_items(gateway, monkeypatch):
     assert result["content"][0]["text"] == (
         "[打开我的待办](https://plane.example.com/caller-workspace/workspace-views/my-todos/)"
     )
+
+
+def test_workspace_activity_page(gateway, monkeypatch):
+    # 透传时间偏移、游标和调用方身份，保留分页信息及限流提示。
+    arguments = dict(
+        start_time="2026-12-28T12:00:00+08:00",
+        end_time="2026-12-31T17:32:57+08:00",
+        new_value="Done",
+        requester_union_id="on_sender",
+        cursor="previous",
+    )
+    data = page({"id": "activity"})
+    retries = [True]
+
+    def send(session, request, **kwargs):
+        url = urlsplit(request.url)
+        assert url.path == "/api/v1/workspaces/caller-workspace/work-item-activities/"
+        params = parse_qs(url.query)
+        assert params["cursor"] == ["previous"]
+        assert params["start_time"] == [arguments["start_time"]]
+        assert params["new_value"] == ["Done"]
+        assert params["feishu"] == ["true"]
+        assert "requester_union_id" not in params
+        assert request.headers["X-Plane-Requester-Union-Id"] == "on_sender"
+        assert request.headers["X-Api-Key"] == "caller-api-key"
+        if retries:
+            retries.pop()
+            reply = response({})
+            reply.status_code = 429
+            reply.headers["Retry-After"] = "7"
+            return reply
+        return response(data)
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    name = "list_workspace_work_item_activities"
+    assert call(gateway, name, **arguments)["structuredContent"]["retry_after"] == 7
+    assert call(gateway, name, **arguments)["structuredContent"] == data
